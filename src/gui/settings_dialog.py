@@ -104,8 +104,15 @@ class SettingsDialog:
         hotkey_container = ttk.Frame(hotkey_frame)
         hotkey_container.grid(row=1, column=0, sticky=(tk.W, tk.E))
 
-        self.hotkey_var = tk.StringVar(value="cmd+space")
-        hotkey_options = ["cmd+space", "cmd+shift+space", "ctrl+space", "ctrl+shift+space", "option+space"]
+        # Platform-specific hotkey options
+        if sys.platform == "darwin":  # macOS
+            default_hotkey = "cmd+space"
+            hotkey_options = ["cmd+space", "cmd+shift+space", "ctrl+space", "ctrl+shift+space", "option+space"]
+        else:  # Windows and others
+            default_hotkey = "ctrl+space"
+            hotkey_options = ["ctrl+space", "ctrl+shift+space", "alt+space", "win+space", "ctrl+alt+space"]
+
+        self.hotkey_var = tk.StringVar(value=default_hotkey)
         hotkey_menu = ttk.Combobox(
             hotkey_container,
             textvariable=self.hotkey_var,
@@ -215,8 +222,9 @@ class SettingsDialog:
                 api_key = self.db.get_setting('GROQ_API_KEY', '')
             self.api_key_var.set(api_key)
 
-            # Load hotkey
-            hotkey = self.db.get_setting('HOTKEY', 'cmd+space')
+            # Load hotkey with platform-specific default
+            default_hotkey = "cmd+space" if sys.platform == "darwin" else "ctrl+space"
+            hotkey = self.db.get_setting('HOTKEY', default_hotkey)
             self.hotkey_var.set(hotkey)
 
             # Load audio settings
