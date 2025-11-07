@@ -110,6 +110,19 @@ class Database:
 
         return row[0] if row else default
 
+    def insert_transcript(self, text: str, intent: Optional[str] = None,
+                         action_type: Optional[str] = None) -> int:
+        """Insert a transcript (alias for save_transcript for compatibility)"""
+        return self.save_transcript(text, intent, action_type)
+
+    def get_recent_transcripts(self, limit: int = 10) -> List[Dict[str, Any]]:
+        """Get recent transcripts (alias for get_transcripts for compatibility)"""
+        return self.get_transcripts(limit)
+
     def close(self):
         """Close database connection"""
         pass  # Using context managers, so no persistent connection
+
+
+# Alias for compatibility
+DatabaseManager = Database
