@@ -1,806 +1,392 @@
-# Talkr
+# 🎙️ Talkr - Voice-First Desktop Copilot
 
-## **Project: Talkr – Voice-First Desktop Copilot**
+> Control your Mac with your voice. Dictate text, open apps, search the web—all hands-free.
 
-### **Goal**
-
-A cross-platform (macOS + Windows) desktop application that continuously listens to the user, transcribes speech via **Groq STT**, interprets intent using **Groq LLM**, and either:
-
-1. Inserts the spoken text (dictation), or
-2. Executes local actions (open apps, type, search, run code, etc.).
+![macOS](https://img.shields.io/badge/macOS-10.13+-blue.svg)
+![Python](https://img.shields.io/badge/Python-3.8+-green.svg)
+![License](https://img.shields.io/badge/License-MIT-yellow.svg)
 
 ---
 
-## **1. Core Architecture**
+## ✨ What is Talkr?
 
-| Layer          | Technology                                      | Purpose                                          |
-| -------------- | ----------------------------------------------- | ------------------------------------------------ |
-| UI             | **Tauri** (preferred for speed) or **Electron** | Cross-platform tray app with push-to-talk mic UI |
-| Audio Capture  | **WebAudio / PortAudio / PyAudio bridge**       | Record user voice in real time                   |
-| STT Engine     | **Groq Whisper-large-v3-turbo API**             | Fast real-time transcription                     |
-| Intent Engine  | **Groq GPT-OSS-20B API**                        | Classify and reason on transcription             |
-| Action Runtime | **Rust/Python bridge + OS-specific scripts**    | Execute mapped local actions                     |
-| Storage        | **SQLite / local JSON**                         | Persist user preferences and shortcuts           |
-| Config         | `.env` or GUI                                   | Store Groq keys, hotkeys, etc.                   |
+**Talkr** is a voice-first desktop copilot that lets you control your computer using natural speech. It continuously listens to your voice, transcribes what you say using AI, understands your intent, and either types the text or executes commands—all hands-free.
 
----
+### 🎯 Key Features
 
-## **2. Functional Requirements**
-
-### **2.1. Voice Capture**
-
-* Hotkey (e.g. `Cmd+Space`) to start/stop recording.
-* Optional auto-start with voice detection (silence timeout > 1 s).
-* Save audio in temporary buffer (PCM 16-bit).
-* Stream to Groq STT endpoint every 5 s for partial transcripts.
-
-### **2.2. Speech-to-Text (STT)**
-
-* Use Groq REST endpoint: `https://api.groq.com/openai/v1/audio/transcriptions`
-* Model: `whisper-large-v3-turbo`
-* Request:
-
-  ```json
-  {
-    "file": "<audio_chunk>",
-    "model": "whisper-large-v3-turbo",
-    "response_format": "json"
-  }
-  ```
-* Response fields: `text`, `segments`, `language`.
-
-### **2.3. Intent Parsing**
-
-* Send transcript to Groq LLM endpoint:
-
-  ```
-  POST https://api.groq.com/openai/v1/chat/completions
-  model: "gpt-oss-20b"
-  ```
-* System prompt:
-
-  ```
-  You are a desktop voice assistant. 
-  Decide if the input is dictation or a command. 
-  Return strict JSON:
-  { "type": "text"|"command", "intent": "<short label>", "args": {...} }
-  ```
-* Examples:
-
-  * “Open Chrome” → `{"type":"command","intent":"open_app","args":{"app":"Google Chrome"}}`
-  * “Write ‘Meeting moved to 3 pm’” → `{"type":"text","intent":"dictate","args":{"text":"Meeting moved to 3 pm"}}`
-
-### **2.4. Action Execution**
-
-#### **Text Mode**
-
-* Paste output into current cursor position using:
-
-  * macOS: `osascript` or `Swift Automation`
-  * Windows: `pyautogui` or `keyboard` module
-
-#### **Command Mode**
-
-Supported actions (Phase 1):
-
-| Intent         | Description         | Implementation                            |
-| -------------- | ------------------- | ----------------------------------------- |
-| open_app       | Launch app by name  | `open -a` (macOS) / `start` (Windows)     |
-| search_web     | Open browser search | `https://www.google.com/search?q=<query>` |
-| type_text      | Simulate typing     | `pyautogui.write()`                       |
-| system_command | Run local shell     | Restricted sandbox                        |
-
-Extensible via YAML plugin registry:
-`plugins/system.yaml` → define new intents and handler scripts.
-
-### **2.5. UI**
-
-* Minimal floating window:
-
-  * Mic button (glow while active)
-  * Live transcript text
-  * “Executing…” or “Typed” status
-* System tray icon:
-
-  * Preferences (Groq keys, hotkey, autostart)
-  * History viewer (past transcripts + actions)
-
-### **2.6. Storage**
-
-* `flowdesk.db` (SQLite)
-
-  * `transcripts(id, text, intent, created_at)`
-  * `settings(key, value)`
-  * `plugins(name, path, enabled)`
+- 🎤 **Hands-Free Voice Input** - Continuous listening mode or push-to-talk
+- ⚡ **Fast & Accurate** - Powered by Groq's Whisper and Llama models
+- 📝 **Smart Dictation** - Natural speech to text in any application
+- 🚀 **Command Execution** - Open apps, search web, control your Mac
+- 🔐 **Privacy-First** - All data stored locally, you control your API key
+- 🎨 **Menu Bar App** - Clean, native macOS interface
+- ⚙️ **Easy Setup** - User-friendly GUI, no coding required
 
 ---
 
-## **3. Non-Functional Requirements**
+## 🎬 Quick Demo
 
-* Local latency < 2 s end-to-end.
-* Offline fallback (optional later via local Whisper + Ollama).
-* Configurable keybinding + push-to-talk.
-* Secure storage of Groq API key (Keychain / Windows Credential Store).
-* Auto-update via GitHub Releases.
-
----
-
-## **4. API Schema**
-
-**Groq STT call (Python example):**
-
-```python
-import requests
-resp = requests.post(
-  "https://api.groq.com/openai/v1/audio/transcriptions",
-  headers={"Authorization": f"Bearer {GROQ_API_KEY}"},
-  files={"file": open("audio.wav","rb")},
-  data={"model":"whisper-large-v3-turbo"}
-)
-text = resp.json()["text"]
 ```
-
-**Groq LLM call:**
-
-```python
-payload = {
-  "model": "gpt-oss-20b",
-  "messages": [
-    {"role":"system","content":SYSTEM_PROMPT},
-    {"role":"user","content":transcribed_text}
-  ],
-  "temperature":0.2
-}
-resp = requests.post(
-  "https://api.groq.com/openai/v1/chat/completions",
-  headers={"Authorization": f"Bearer {GROQ_API_KEY}"},
-  json=payload
-)
-intent_json = json.loads(resp.json()["choices"][0]["message"]["content"])
+You Say                          →  Talkr Does
+──────────────────────────────────────────────────────
+"Open Chrome"                    →  Opens Google Chrome
+"Search for Python tutorials"    →  Opens web search
+"Meeting moved to 3 PM today"    →  Types text in active window
 ```
 
 ---
 
-## **5. Data Flow**
+## 📦 Installation
 
-```
-User speaks
- → Audio captured (microphone)
- → Audio chunk streamed to Groq STT
- → Transcript text received
- → Text sent to Groq LLM for intent parsing
- → Parsed intent → Action executor
- → Result displayed in floating UI
-```
+### For Non-Technical Users (Recommended)
+
+1. **Download Talkr**
+   ```bash
+   # Download or clone the repository
+   git clone https://github.com/yourusername/talkr.git
+   cd talkr
+   ```
+
+2. **Run the Install Script**
+   ```bash
+   chmod +x install_macos.sh
+   ./install_macos.sh
+   ```
+
+3. **Get Your Free API Key**
+   - Visit [console.groq.com](https://console.groq.com)
+   - Sign up (it's free!)
+   - Create an API key
+
+4. **Launch Talkr**
+   ```bash
+   ./run_talkr.sh
+   ```
+
+5. **Enter Your API Key**
+   - Settings dialog will appear automatically
+   - Paste your API key
+   - Click "Test API Key" to verify
+   - Click "Save Settings"
+
+6. **Start Using!**
+   - Look for the 🎙️ icon in your menu bar
+   - Click it and select "Start Listening"
+   - Start speaking!
+
+### For Developers
+
+See [INSTALL_MACOS.md](INSTALL_MACOS.md) for detailed installation instructions and manual setup.
 
 ---
 
-## **6. Project Structure**
+## 🚀 Usage
+
+### Launching Talkr
+
+**Option 1: Using the launcher script**
+```bash
+./run_talkr.sh
+```
+
+**Option 2: Direct Python execution**
+```bash
+source venv/bin/activate
+python3 talkr_app.py
+```
+
+**Option 3: Standalone App (after building)**
+- Open from Applications folder
+- Double-click Talkr.app
+
+### Using Talkr
+
+1. **Click the 🎙️ icon** in your menu bar
+
+2. **Choose a mode:**
+   - **Start Listening** - Continuous hands-free mode
+   - **Start Recording** - Manual push-to-talk mode
+
+3. **Speak naturally:**
+   - For dictation: Just speak what you want to type
+   - For commands: "Open [app name]" or "Search for [query]"
+
+4. **Access features:**
+   - **Settings** - Configure API key, shortcuts, audio settings
+   - **View History** - See your recent transcripts
+   - **Quit Talkr** - Stop the application
+
+See [USER_GUIDE.md](USER_GUIDE.md) for comprehensive usage instructions.
+
+---
+
+## 🎤 What You Can Say
+
+### Dictation
+Just speak naturally, and Talkr types it:
+- "Dear Sarah, I hope this email finds you well."
+- "Meeting moved to 3 PM today."
+- "TODO: Fix the authentication bug in login module."
+
+### Commands
+Tell Talkr what to do:
+- "Open Chrome" - Opens Google Chrome
+- "Open Terminal" - Opens Terminal app
+- "Search for Python tutorials" - Opens web search
+- "Launch Finder" - Opens Finder
+
+---
+
+## ⚙️ Configuration
+
+### Settings Dialog
+
+Access via: 🎙️ menu bar icon → Settings
+
+**API Configuration**
+- Groq API Key (required)
+- Test API key to verify it works
+
+**Keyboard Shortcut**
+- Choose your preferred activation key
+- Options: Cmd+Space, Cmd+Shift+Space, etc.
+
+**Audio Settings**
+- Sample Rate: 16000 Hz (default, recommended)
+- Recording Chunk: 5 seconds (default)
+- Silence Timeout: 1.5 seconds (default)
+
+**Auto-Start**
+- Launch Talkr automatically when you log in
+
+---
+
+## 🏗️ Architecture
 
 ```
-flowdesk/
+┌─────────────────────────────────────────────┐
+│          macOS Menu Bar (GUI)              │
+│              (rumps + tkinter)             │
+└────────────────┬────────────────────────────┘
+                 │
+┌────────────────▼────────────────────────────┐
+│         Talkr Core Engine                  │
+├─────────────────────────────────────────────┤
+│  • Audio Capture (PyAudio)                 │
+│  • Speech-to-Text (Groq Whisper API)       │
+│  • Intent Parsing (Groq Llama API)         │
+│  • Action Execution (PyAutoGUI)            │
+│  • Database (SQLite)                       │
+└─────────────────────────────────────────────┘
+```
+
+### Technology Stack
+
+| Component | Technology | Purpose |
+|-----------|-----------|---------|
+| GUI | rumps + tkinter | Menu bar app + settings dialog |
+| Audio Capture | PyAudio | Record microphone input |
+| STT Engine | Groq Whisper API | Speech-to-text transcription |
+| Intent Parser | Groq Llama API | Understand user intent |
+| Action Execution | PyAutoGUI, subprocess | Type text, open apps |
+| Database | SQLite3 | Store transcripts and settings |
+| App Bundling | py2app | Create standalone .app |
+
+---
+
+## 📂 Project Structure
+
+```
+talkr/
+├── talkr_app.py              # Main application launcher
+├── main.py                   # Original console version
+├── setup.py                  # py2app configuration
+├── requirements.txt          # Python dependencies
+├── install_macos.sh          # Installation script
+├── run_talkr.sh             # Launch script
+├── .env.example             # Configuration template
+│
 ├── src/
-│   ├── main.ts (Tauri/Electron entry)
-│   ├── ui/ (React/Vue frontend)
+│   ├── gui/
+│   │   ├── settings_dialog.py    # Settings GUI
+│   │   └── menu_bar_app.py       # Menu bar application
+│   │
 │   ├── backend/
-│   │   ├── audio_capture.py
-│   │   ├── stt_client.py
-│   │   ├── llm_client.py
-│   │   ├── action_router.py
-│   │   ├── db.py
+│   │   ├── audio_capture.py      # Audio recording
+│   │   ├── stt_client.py         # Groq Whisper client
+│   │   ├── llm_client.py         # Groq LLM client
+│   │   ├── action_router.py      # Command execution
+│   │   └── db.py                 # Database management
+│   │
 │   └── utils/
-│       └── keychain.py
-├── assets/
-├── package.json / tauri.conf.json
-├── requirements.txt
-└── README.md
+│       └── config.py             # Configuration loader
+│
+└── docs/
+    ├── README.md                 # This file
+    ├── INSTALL_MACOS.md         # Installation guide
+    ├── USER_GUIDE.md            # User manual
+    ├── QUICKSTART.md            # 5-minute quick start
+    ├── INSTALL.md               # Detailed installation
+    └── USAGE.md                 # Usage documentation
 ```
 
 ---
 
-## **7. Milestones**
+## 🔒 Privacy & Security
 
-| Phase | Deliverable                                    |
-| ----- | ---------------------------------------------- |
-| 1     | Mic → Groq STT → live transcript (console app) |
-| 2     | Add Groq LLM intent parsing                    |
-| 3     | Local command executor (open app, type text)   |
-| 4     | Electron/Tauri UI with tray icon               |
-| 5     | Preferences, history, auto-update              |
-| 6     | Plugin SDK + user-defined automations          |
+### What Talkr Sends to Groq
+
+- Audio recordings (for transcription only)
+- Transcribed text (for intent understanding only)
+
+### What Stays Local
+
+- ✅ Your API key (stored in `.env` and local database)
+- ✅ All transcripts and history (`talkr.db`)
+- ✅ All settings and preferences
+- ✅ Temporary audio files (deleted immediately after use)
+
+### Your Control
+
+- You own your Groq API key
+- You can delete all data anytime
+- You can review all transcripts in the database
+- No telemetry or tracking
 
 ---
 
-## **8. Example User Flows**
+## 🛠️ Building Standalone App
 
-**Dictation:**
-
-1. User presses hotkey → speaks "Send an email to Priya about tomorrow's meeting."
-2. App transcribes → LLM classifies as text → pastes text in focused window.
-
----
-
-## **9. Installation Guide**
-
-### **Prerequisites**
-
-- **Python 3.8 or higher**
-- **Groq API Key** - Get one from [https://console.groq.com](https://console.groq.com)
-- **Operating System**: macOS, Windows, or Linux
-- **Microphone** with system permissions
-
-### **Step 1: Install System Dependencies**
-
-#### macOS
-```bash
-# Install PortAudio (required for PyAudio)
-brew install portaudio
-```
-
-#### Ubuntu/Debian Linux
-```bash
-# Install PortAudio and Python development files
-sudo apt-get update
-sudo apt-get install portaudio19-dev python3-dev python3-pyaudio
-```
-
-#### Windows
-```bash
-# No additional system dependencies needed
-# PyAudio wheels are available for Windows via pip
-```
-
-### **Step 2: Clone the Repository**
+Want a double-clickable application?
 
 ```bash
-git clone https://github.com/yourusername/talkr.git
-cd talkr
-```
-
-### **Step 3: Create Virtual Environment (Recommended)**
-
-```bash
-# Create virtual environment
-python3 -m venv venv
-
-# Activate it
-# On macOS/Linux:
+# Activate virtual environment
 source venv/bin/activate
 
-# On Windows:
-venv\Scripts\activate
+# Build macOS app bundle
+python3 setup.py py2app
+
+# App created in dist/Talkr.app
+# Move to Applications folder
+mv dist/Talkr.app /Applications/
 ```
 
-### **Step 4: Install Python Dependencies**
-
-```bash
-pip install -r requirements.txt
-```
-
-**Dependencies installed:**
-- `requests` - HTTP client for Groq API
-- `pyaudio` - Audio capture
-- `python-dotenv` - Environment configuration
-- `pyautogui` - Text typing automation
-- `pynput` - Keyboard/mouse control
-
-### **Step 5: Configure Your Groq API Key**
-
-```bash
-# Copy the example environment file
-cp .env.example .env
-
-# Edit .env and add your Groq API key
-nano .env  # or use any text editor
-```
-
-**Add your API key to `.env`:**
-```env
-GROQ_API_KEY=gsk_your_actual_groq_api_key_here
-```
-
-**Get your Groq API Key:**
-1. Visit [https://console.groq.com](https://console.groq.com)
-2. Sign up or log in
-3. Navigate to API Keys section
-4. Create a new API key
-5. Copy and paste it into your `.env` file
-
-### **Step 6: Set Up Microphone Permissions**
-
-#### macOS
-- Go to **System Preferences** → **Security & Privacy** → **Privacy** → **Microphone**
-- Grant permission to **Terminal** or your Python executable
-
-#### Linux
-```bash
-# Ensure your user is in the audio group
-sudo usermod -a -G audio $USER
-# Log out and back in for changes to take effect
-```
-
-#### Windows
-- Go to **Settings** → **Privacy** → **Microphone**
-- Enable "Allow apps to access your microphone"
-
-### **Step 7: Run Talkr**
-
-```bash
-python main.py
-```
-
-**You should see:**
-```
-🚀 Initializing Talkr...
-📊 Setting up database...
-🎤 Setting up audio capture...
-🗣️  Setting up speech-to-text...
-🧠 Setting up intent parser...
-⚡ Setting up action router...
-✅ Talkr initialized successfully!
-```
-
-### **Troubleshooting Installation**
-
-#### PyAudio Installation Fails
-
-**macOS:**
-```bash
-# If pip install fails:
-brew install portaudio
-pip install --global-option='build_ext' --global-option='-I/usr/local/include' --global-option='-L/usr/local/lib' pyaudio
-```
-
-**Linux:**
-```bash
-# Ensure build tools are installed
-sudo apt-get install build-essential python3-dev portaudio19-dev
-pip install pyaudio
-```
-
-**Windows:**
-```bash
-# Download pre-built wheel from:
-# https://www.lfd.uci.edu/~gohlke/pythonlibs/#pyaudio
-# Then install:
-pip install PyAudio‑0.2.14‑cp310‑cp310‑win_amd64.whl
-```
-
-#### Microphone Not Detected
-
-- Check microphone is connected and working in other apps
-- Verify system permissions are granted
-- Try a different microphone or audio input device
-- Check `pavucontrol` (Linux) or Audio MIDI Setup (macOS)
-
-#### Groq API Errors
-
-- Verify API key is correct (no extra spaces)
-- Check you have available quota at [https://console.groq.com](https://console.groq.com)
-- Ensure stable internet connection
-- Check if Groq API is operational
+Now you can launch Talkr from Applications like any other Mac app!
 
 ---
 
-## **10. Usage Guide**
+## 🐛 Troubleshooting
 
-### **Starting Talkr**
+### Common Issues
 
-```bash
-# Activate virtual environment (if using one)
-source venv/bin/activate  # macOS/Linux
-# or
-venv\Scripts\activate  # Windows
+**"Command not found: python3"**
+- Install Python from [python.org](https://www.python.org/downloads/)
+- Or use Homebrew: `brew install python`
 
-# Run the application
-python main.py
-```
+**"No module named 'pyaudio'"**
+- Make sure virtual environment is activated: `source venv/bin/activate`
+- Reinstall dependencies: `pip install -r requirements.txt`
 
-### **Interactive Console Interface**
+**Microphone not working**
+- Grant microphone permissions: System Preferences → Privacy → Microphone
+- Check Terminal (or Talkr app) is listed and enabled
 
-When Talkr starts, you'll see:
+**API key not working**
+- Verify at [console.groq.com](https://console.groq.com)
+- Make sure you copied the entire key (starts with `gsk_`)
+- Click "Test API Key" in settings to verify
 
-```
-============================================================
-🎙️  TALKR - Voice-First Desktop Copilot
-============================================================
-
-Commands:
-  - Press ENTER to start recording
-  - Press ENTER again to stop recording
-  - Type 'history' to view recent transcripts
-  - Type 'quit' or Ctrl+C to exit
-
-============================================================
-```
-
-### **Recording and Using Voice Commands**
-
-1. **Press ENTER** to start recording
-2. You'll see: `🎤 Recording started... (Press Ctrl+C or your hotkey to stop)`
-3. **Speak your command or text**
-4. **Press ENTER** again to stop recording
-5. Watch as Talkr:
-   - 🔄 Transcribes your speech
-   - 🧠 Parses your intent
-   - ⚡ Executes the action
-
-### **Voice Command Examples**
-
-#### 1. **Dictation (Type Text)**
-
-Simply speak what you want to type - Talkr will automatically detect it's text and type it into your active window:
-
-```
-"Meeting moved to 3 pm today"
-"Dear John, I wanted to follow up on our conversation"
-"The quick brown fox jumps over the lazy dog"
-```
-
-**What happens:**
-```
-📝 Transcript: "Meeting moved to 3 pm today"
-🎯 Intent: {"type":"text","intent":"dictate",...}
-✍️  Typing: Meeting moved to 3 pm today
-✅ Action executed successfully
-```
-
-#### 2. **Open Applications**
-
-Launch applications by name:
-
-```
-"Open Chrome"
-"Open Google Chrome"
-"Launch Firefox"
-"Open Safari"
-"Open Visual Studio Code"
-```
-
-**What happens:**
-```
-📝 Transcript: "Open Chrome"
-🎯 Intent: {"type":"command","intent":"open_app","args":{"app":"Google Chrome"}}
-🚀 Opening app: Google Chrome
-✅ Action executed successfully
-```
-
-#### 3. **Web Search**
-
-Search the web instantly:
-
-```
-"Search for Python tutorials"
-"Search machine learning basics"
-"Look up weather forecast"
-"Find restaurants near me"
-```
-
-**What happens:**
-```
-📝 Transcript: "Search for Python tutorials"
-🎯 Intent: {"type":"command","intent":"search_web","args":{"query":"Python tutorials"}}
-🔍 Searching web: Python tutorials
-✅ Action executed successfully
-```
-
-### **Console Commands**
-
-While in interactive mode, type these commands:
-
-| Command   | Description                           |
-|-----------|---------------------------------------|
-| `history` | View your last 10 voice transcripts   |
-| `help`    | Show help information                 |
-| `quit`    | Exit Talkr                            |
-| `exit`    | Exit Talkr                            |
-
-### **Viewing History**
-
-Type `history` to see your recent voice interactions:
-
-```
-📜 Recent History
-============================================================
-
-[2025-01-15 10:30:45]
-  Text: Open Chrome
-  Intent: open_app (command)
-
-[2025-01-15 10:29:12]
-  Text: Meeting moved to 3 pm
-  Intent: dictate (text)
-
-[2025-01-15 10:28:03]
-  Text: Search for Python tutorials
-  Intent: search_web (command)
-```
-
-### **How Talkr Understands You**
-
-Talkr uses AI to intelligently determine whether you want to:
-
-1. **Type text** (dictation mode)
-2. **Execute a command** (command mode)
-
-You don't need special keywords - just speak naturally!
-
-**Examples:**
-
-| You Say                           | Talkr Does                                    |
-|-----------------------------------|-----------------------------------------------|
-| "Open Chrome"                     | Opens Chrome browser                          |
-| "Chrome is my favorite browser"   | Types the text (dictation)                    |
-| "Search for Python"               | Opens Google search for Python                |
-| "Python is a great language"      | Types the text (dictation)                    |
-| "Launch Slack"                    | Opens Slack application                       |
-| "slack off for a bit"             | Types the text (dictation)                    |
-
-The LLM understands context and intent!
-
-### **Tips for Best Results**
-
-#### Audio Quality
-- **Use a good microphone** - Built-in laptop mics work, but external mics are better
-- **Quiet environment** - Minimize background noise
-- **Speak clearly** - Normal pace, don't rush
-- **Distance** - Stay 6-12 inches from microphone
-
-#### Recording Duration
-- Keep recordings **under 30 seconds** for best results
-- For longer dictation, record in chunks
-- Brief pause before and after speaking helps
-
-#### Application Names
-- Use full application names: "Google Chrome" not just "Chrome"
-- Try variations if one doesn't work: "Chrome", "Google Chrome", "Chrome Browser"
-
-#### Text Dictation
-- **Click into a text field** before dictating
-- The text will be typed where your cursor is
-- Works in any application: browsers, editors, forms, etc.
-
-### **Keyboard Shortcuts**
-
-| Shortcut  | Action                            |
-|-----------|-----------------------------------|
-| `Enter`   | Start/Stop recording              |
-| `Ctrl+C`  | Stop recording & exit gracefully  |
-
-### **Database Storage**
-
-All your transcripts are saved locally in `talkr.db` (SQLite database):
-
-- **Location**: `./talkr.db` in the project directory
-- **Contents**: All transcripts, intents, and timestamps
-- **Privacy**: Never leaves your computer (except API calls to Groq)
-- **Backup**: Copy `talkr.db` to backup your history
-
-### **Security & Privacy**
-
-#### What Gets Sent to Groq
-- Audio files (for transcription)
-- Transcribed text (for intent parsing)
-
-#### What Stays Local
-- Your API key (stored in `.env`)
-- All transcripts (stored in `talkr.db`)
-- Application logic and execution
-
-#### Best Practices
-- ⚠️ **Never commit `.env` file** to git (already in `.gitignore`)
-- ✅ Keep your Groq API key secure
-- ✅ Audio files are temporary and deleted after processing
-- ✅ All data stays on your machine except API calls
+See [USER_GUIDE.md](USER_GUIDE.md) for more troubleshooting tips.
 
 ---
 
-## **11. Advanced Usage**
+## 📚 Documentation
 
-### **Customizing Configuration**
+- [USER_GUIDE.md](USER_GUIDE.md) - Comprehensive user manual
+- [INSTALL_MACOS.md](INSTALL_MACOS.md) - Detailed installation guide
+- [QUICKSTART.md](QUICKSTART.md) - 5-minute quick start
+- [INSTALL.md](INSTALL.md) - Advanced installation
+- [USAGE.md](USAGE.md) - Usage examples
 
-Edit `.env` to customize behavior:
+---
 
-```env
-# Groq API Configuration
-GROQ_API_KEY=your_groq_api_key_here
+## 🗺️ Roadmap
 
-# Audio Settings
-SAMPLE_RATE=16000          # Audio sample rate (Hz)
-CHUNK_DURATION=5           # Audio chunk size (seconds)
-SILENCE_TIMEOUT=1.5        # Silence detection timeout
+### Current Status: Phase 3 Complete ✅
 
-# Hotkey (future feature)
-HOTKEY=cmd+space
+- ✅ Phase 1: Console-based voice input
+- ✅ Phase 2: STT + LLM integration
+- ✅ Phase 3: Action execution (text typing, app launching)
+- ✅ **NEW: GUI Application with menu bar and settings**
 
-# Database
-DB_PATH=talkr.db
-```
+### Coming Soon
 
-### **Custom System Prompt**
+- [ ] Phase 4: Global hotkey support
+- [ ] Phase 5: Plugin system for custom commands
+- [ ] Phase 6: Multi-language support
+- [ ] Phase 7: Offline mode (local Whisper + Ollama)
+- [ ] Phase 8: Voice feedback (text-to-speech)
+- [ ] Phase 9: Windows support
 
-Edit `src/utils/config.py` to change how the LLM interprets commands:
+---
 
-```python
-self.system_prompt = """You are a desktop voice assistant.
-Decide if the input is dictation or a command.
-Return strict JSON:
-{ "type": "text"|"command", "intent": "<short label>", "args": {...} }
+## 🤝 Contributing
 
-[Add your custom instructions here]
-"""
-```
+We welcome contributions! Here's how you can help:
 
-### **Adding New Command Types**
+1. **Report Bugs** - Open an issue with details
+2. **Suggest Features** - Share your ideas
+3. **Improve Docs** - Help make guides clearer
+4. **Submit PRs** - Fix bugs or add features
 
-Edit `src/backend/action_router.py` to add new intents:
+---
 
-```python
-def _handle_command(self, intent: str, args: Dict[str, Any]) -> bool:
-    if intent == 'open_app':
-        return self._open_app(args.get('app', ''))
-    elif intent == 'my_custom_intent':
-        return self._my_custom_handler(args)
-    # Add more intents here
-```
+## 📄 License
 
-### **Database Queries**
+MIT License - see [LICENSE](LICENSE) file for details
 
-Access your transcript history programmatically:
+---
 
-```python
-from src.backend.db import Database
+## 🙏 Acknowledgments
 
-db = Database('talkr.db')
+- **Groq** - For lightning-fast AI APIs
+- **rumps** - For making macOS menu bar apps easy
+- **PyAudio** - For cross-platform audio capture
+- **py2app** - For macOS app bundling
 
-# Get recent transcripts
-transcripts = db.get_transcripts(limit=100)
-for t in transcripts:
-    print(f"{t['created_at']}: {t['text']}")
+---
 
-# Get specific setting
-api_key = db.get_setting('groq_api_key')
+## 📞 Support
+
+- 📖 Check [USER_GUIDE.md](USER_GUIDE.md) for help
+- 🐛 Report issues on GitHub
+- 💬 Join our community discussions
+- ⭐ Star the repo if you find it useful!
+
+---
+
+## 🎉 Get Started Now
+
+```bash
+# 1. Clone the repo
+git clone https://github.com/yourusername/talkr.git
+cd talkr
+
+# 2. Run installer
+chmod +x install_macos.sh
+./install_macos.sh
+
+# 3. Get API key
+open https://console.groq.com
+
+# 4. Launch Talkr
+./run_talkr.sh
+
+# 5. Start speaking! 🎤
 ```
 
 ---
 
-## **12. Troubleshooting**
+**Made with ❤️ by the Talkr Team**
 
-### **No Audio Detected**
-
-**Problem**: Recording starts but no audio is captured
-
-**Solutions:**
-- Check microphone permissions (see Installation guide)
-- Verify microphone is working in other applications
-- Try speaking louder or closer to microphone
-- Check input device: `python -m sounddevice` to list devices
-
-### **Transcription Errors**
-
-**Problem**: Speech is not transcribed correctly
-
-**Solutions:**
-- Speak more clearly and slowly
-- Reduce background noise
-- Check internet connection (Groq API requires internet)
-- Try recording in shorter segments
-- Verify Groq API is operational
-
-### **Commands Not Executing**
-
-**Problem**: Commands recognized but don't execute
-
-**Solutions:**
-- **For app launching**: Use full application name
-  - ✅ "Google Chrome"
-  - ❌ "Chrome"
-- **For dictation**: Click into a text field first
-- Check console output for specific error messages
-- Verify application is installed and accessible
-
-### **API Errors**
-
-**Problem**: Groq API calls failing
-
-**Solutions:**
-- Verify API key is correct in `.env` (no extra spaces)
-- Check API quota at [https://console.groq.com](https://console.groq.com)
-- Ensure stable internet connection
-- Check Groq API status page
-- Try reducing recording length (API has size limits)
-
-### **Import Errors**
-
-**Problem**: `ModuleNotFoundError` or import errors
-
-**Solutions:**
-```bash
-# Reinstall dependencies
-pip install -r requirements.txt
-
-# Ensure virtual environment is activated
-source venv/bin/activate  # macOS/Linux
-venv\Scripts\activate     # Windows
-
-# Check Python version (3.8+ required)
-python --version
-```
-
----
-
-## **13. Current Implementation Status**
-
-### ✅ **Completed (Phases 1-3)**
-
-- [x] Audio capture with PyAudio
-- [x] Groq Whisper STT integration
-- [x] Groq LLM intent parsing
-- [x] Text dictation (types into active window)
-- [x] Application launching
-- [x] Web search functionality
-- [x] SQLite database for transcripts
-- [x] Configuration management
-- [x] Interactive console interface
-- [x] Cross-platform support (macOS, Windows, Linux)
-
-### 🚧 **Future Enhancements (Phases 4-6)**
-
-- [ ] **Phase 4**: Tauri/Electron GUI with system tray
-- [ ] **Phase 5**: Global hotkey support (activate from anywhere)
-- [ ] **Phase 6**: Plugin SDK for custom automations
-- [ ] Auto-update via GitHub Releases
-- [ ] Offline mode (local Whisper + Ollama)
-- [ ] Voice feedback (text-to-speech responses)
-- [ ] Floating overlay UI
-- [ ] Multiple language support
-
----
-
-## **14. Additional Resources**
-
-### **Documentation**
-- [QUICKSTART.md](QUICKSTART.md) - Get started in 5 minutes
-- [INSTALL.md](INSTALL.md) - Detailed installation guide
-- [USAGE.md](USAGE.md) - Comprehensive usage documentation
-
-### **External Links**
-- [Groq Console](https://console.groq.com) - Get API keys
-- [Groq Documentation](https://console.groq.com/docs) - API reference
-- [PyAudio Documentation](https://people.csail.mit.edu/hubert/pyaudio/docs/) - Audio library docs
-
-### **Getting Help**
-- 🐛 **Bug Reports**: Open an issue on GitHub
-- 💡 **Feature Requests**: Open an issue with enhancement tag
-- 📖 **Questions**: Check existing issues or create a new one
-
----
-
-## **15. Contributing**
-
-Contributions are welcome! To contribute:
-
-1. Fork the repository
-2. Create a feature branch (`git checkout -b feature/amazing-feature`)
-3. Commit your changes (`git commit -m 'Add amazing feature'`)
-4. Push to the branch (`git push origin feature/amazing-feature`)
-5. Open a Pull Request
-
----
-
-## **16. License**
-
-This project is open source. See [LICENSE](LICENSE) file for details.
-
----
-
-## **17. Acknowledgments**
-
-- **Groq** for providing fast STT and LLM APIs
-- **PyAudio** for cross-platform audio capture
-- **PyAutoGUI** for keyboard/mouse automation
-- All contributors and users of Talkr
-
----
-
-**Made with ❤️ for voice-first productivity**
+*Control your Mac with your voice. It's that simple.*
